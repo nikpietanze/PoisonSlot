@@ -3,9 +3,10 @@ Rogue poisons right on your weapon slots, with a reminder you can click when one
 ## Features
 
 - **Vials on your weapon slots.** Click one, pick a poison, done.
-- **A favorite per hand.** Star it once. Right-click the vial to reapply it.
-- **Clickable reminders.** Shows up when a poison's missing, counts down the last 10 seconds. Click to reapply the last poison that weapon had, right-click to snooze, Shift-right-click to silence it until you poison that weapon again.
+- **A favorite per hand.** Right-click a poison in the tray to favorite it. Right-click the vial to reapply it.
+- **Clickable reminders.** Shows up when a poison's missing, counts down the last 10 seconds. Click to reapply the last poison that weapon had, Shift-click to pick a different one, right-click to snooze, Shift-right-click to silence it until you poison that weapon again.
 - **Edit Mode support.** Move and resize the reminders like any Blizzard frame.
+- **Quiet when you want.** Only remind in instances or groups, or only when you actually have the poison.
 - **Toggle anything.** Every feature can be turned off.
 
 ## Commands

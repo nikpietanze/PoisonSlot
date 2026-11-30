@@ -1,7 +1,9 @@
 -- On-screen poison reminders: one tile per hand, shown when that hand's poison
--- is missing or in its final seconds. Left-click applies the hand's favorite
--- through a secure item action; right-click snoozes until the next loading
--- screen, Shift-right-click until that weapon is poisoned again or you log out. Positioned through Blizzard's Edit Mode when LibEditMode is present.
+-- is missing or in its final seconds. Left-click reapplies the hand's last
+-- poison through a secure item action; Shift-click opens a quick-pick tray of
+-- its other poisons; right-click snoozes until the next loading screen;
+-- Shift-right-click silences it until that weapon is poisoned again or you
+-- log out. Positioned through Blizzard's Edit Mode when LibEditMode is present.
 local _, ns = ...
 
 local LEM = LibStub and LibStub("LibEditMode", true)
@@ -35,9 +37,12 @@ hud:SetMovable(true)
 hud:SetFrameStrata("MEDIUM")
 hud.editModeName = "PoisonSlot Reminders"
 
--- snoozed[i] is "zone" (until the next loading screen) or "session" (until
--- that weapon is poisoned again or the UI reloads).
+-- snoozed[i] is true until the next loading screen (right-click). Shift-
+-- right-click silences a hand in ns.db.silenced instead, so it survives
+-- /reload; it lasts until that weapon is poisoned again or you log out.
 local tiles, clickers, snoozed = {}, {}, {}
+local picker, closePicker -- Shift-click quick-pick tray; built after the clickers.
+local bagCache -- byID from ns.ScanBags, dropped when bags change.
 local started, unlocked, editing, previewStart, dragging
 local pendingLayout, combatDriver, appliedScale
 local castingTile, expiryTimer
@@ -409,20 +414,21 @@ local function createTile(hand)
 	iconMask:SetAllPoints(tile.icon)
 	tile.icon:AddMaskTexture(iconMask)
 
+	-- The tile draws its own countdown; tell OmniCC-style addons (OmniCC,
+	-- ClassicCooldownCount, tullaCC) not to put numbers on either swipe.
 	tile.cooldown = CreateFrame("Cooldown", nil, tile, "CooldownFrameTemplate")
+	tile.cooldown.noCooldownCount = true
 	tile.cooldown:SetAllPoints(tile.icon)
 	tile.cooldown:SetSwipeTexture(MASK)
 	tile.cooldown:SetSwipeColor(0, 0, 0, 0.72)
 	tile.cooldown:SetDrawEdge(false)
 	tile.cooldown:SetDrawBling(false)
 	tile.cooldown:SetHideCountdownNumbers(true)
-	-- The tile draws its own countdown; tell OmniCC-style addons (OmniCC,
-	-- ClassicCooldownCount, tullaCC) not to add a second one.
-	tile.cooldown.noCooldownCount = true
 	tile.cooldown:EnableMouse(false)
 
 	-- Fills green while the poison is being applied.
 	tile.castSwipe = CreateFrame("Cooldown", nil, tile, "CooldownFrameTemplate")
+	tile.castSwipe.noCooldownCount = true
 	tile.castSwipe:SetAllPoints(tile.icon)
 	tile.castSwipe:SetSwipeTexture(MASK)
 	tile.castSwipe:SetSwipeColor(COLORS.poison[1], COLORS.poison[2], COLORS.poison[3], 0.45)
@@ -659,6 +665,7 @@ local function clickerTooltip(button, tile)
 	elseif ns.db.alertClick then
 		GameTooltip:AddLine("Poison this weapon once and clicking here will reapply it.", 0.7, 0.7, 0.7, true)
 	end
+	GameTooltip:AddDoubleLine("Shift-click", "Pick another poison", 1, 0.82, 0, 1, 1, 1)
 	GameTooltip:AddDoubleLine("Right-click", "Snooze until next loading screen", 1, 0.82, 0, 1, 1, 1)
 	GameTooltip:AddDoubleLine("Shift-right-click", "Silence until poisoned again", 1, 0.82, 0, 1, 1, 1)
 	if InCombatLockdown() then
@@ -676,6 +683,9 @@ local function createClicker(hand, tile, index)
 	button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	button:SetAttribute("useOnKeyDown", false)
 	button:SetAttribute("target-slot1", hand.slot)
+	-- Shift-left-click opens the quick-pick tray instead of applying: an
+	-- action type with no handler makes the secure click do nothing.
+	button:SetAttribute("shift-type1", "noop")
 	button:Hide()
 	button:SetScript("OnEnter", function(self)
 		if not tile.visible then return end
@@ -688,12 +698,20 @@ local function createClicker(hand, tile, index)
 		if tile.visible then paintGlow(tile) end
 		GameTooltip:Hide()
 	end)
-	button:SetScript("PostClick", function(_, mouseButton)
+	button:SetScript("PostClick", function(self, mouseButton)
 		if mouseButton == "RightButton" then
-			snoozed[index] = IsShiftKeyDown() and "session" or "zone"
+			if IsShiftKeyDown() then
+				ns.db.silenced[hand.key] = true
+			else
+				snoozed[index] = true
+			end
+			closePicker()
 			GameTooltip:Hide()
 			refresh()
+		elseif IsShiftKeyDown() then
+			ns.TogglePicker(index, self)
 		else
+			closePicker()
 			tile.clickedAt = GetTime()
 		end
 	end)
@@ -701,12 +719,201 @@ local function createClicker(hand, tile, index)
 end
 
 ---------------------------------------------------------------------------
+-- Quick-pick tray
+---------------------------------------------------------------------------
+
+-- Shift-clicking a reminder opens a small tray of that hand's other poisons,
+-- the ones you use most on it first. Its buttons are secure, so it only opens
+-- out of combat and closes the moment combat starts.
+local PICK_SIZE, PICK_GAP, PICK_PAD, PICK_MAX = 34, 4, 6, 5
+local pickButtons = {}
+
+local function pickTooltip(button)
+	if not ns.db.tooltips or not button.entry or not picker.hand then return end
+	local entry = button.entry
+	GameTooltip:SetOwner(button, "ANCHOR_TOP")
+	GameTooltip:SetText(entry.name or "Loading item…")
+	GameTooltip:AddLine(("Click to apply to your %s."):format(picker.hand.label:lower()), 0.6, 1, 0.45)
+	GameTooltip:AddLine(("%d in bags"):format(entry.count), 0.7, 0.7, 0.7)
+	GameTooltip:Show()
+end
+
+local function createPickButton(index)
+	local button = CreateFrame("Button", nil, picker, "SecureActionButtonTemplate")
+	button:SetSize(PICK_SIZE, PICK_SIZE)
+	button:RegisterForClicks("LeftButtonUp")
+	button:SetAttribute("useOnKeyDown", false)
+	button:SetPoint("LEFT", picker, "LEFT", PICK_PAD + (index - 1) * (PICK_SIZE + PICK_GAP), 0)
+	button.icon = button:CreateTexture(nil, "ARTWORK")
+	button.icon:SetAllPoints()
+	button.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	local mask = button:CreateMaskTexture()
+	mask:SetTexture(MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+	mask:SetAllPoints(button.icon)
+	button.icon:AddMaskTexture(mask)
+	button.ring = glowTexture(button, 0)
+	button.ring:SetVertexColor(BRONZE[1], BRONZE[2], BRONZE[3])
+	button.hover = glowTexture(button, 1, "ADD")
+	button.hover:SetVertexColor(unpack(COLORS.poison))
+	button.hover:Hide()
+	button.count = button:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+	button.count:SetPoint("BOTTOMRIGHT", -1, 2)
+	button:SetScript("OnEnter", function(self)
+		self.hover:Show()
+		pickTooltip(self)
+	end)
+	button:SetScript("OnLeave", function(self)
+		self.hover:Hide()
+		GameTooltip:Hide()
+	end)
+	button:SetScript("PostClick", function()
+		if picker.index then tiles[picker.index].clickedAt = GetTime() end
+		closePicker()
+	end)
+	pickButtons[index] = button
+	return button
+end
+
+closePicker = function()
+	if not picker or not picker:IsShown() or InCombatLockdown() then return end
+	picker:Hide()
+end
+
+function ns.TogglePicker(index, owner)
+	if InCombatLockdown() then return end
+	if picker:IsShown() and picker.index == index then
+		closePicker()
+		return
+	end
+	local tile, hand = tiles[index], ns.hands[index]
+	local list = ns.QuickPoisons(hand, tile.entry, nil, PICK_MAX)
+	if #list == 0 then
+		closePicker()
+		if ns.db.tooltips then
+			GameTooltip:SetOwner(owner, "ANCHOR_TOP")
+			GameTooltip:SetText("No other poisons in your bags")
+			GameTooltip:Show()
+		end
+		return
+	end
+	GameTooltip:Hide()
+	picker.index, picker.hand = index, hand
+	for i, entry in ipairs(list) do
+		local button = pickButtons[i] or createPickButton(i)
+		button.entry = entry
+		button.icon:SetTexture(entry.icon or ns.VIAL_ICON)
+		button.count:SetText(entry.count > 1 and entry.count or "")
+		button:SetAttribute("type1", "item")
+		button:SetAttribute("item1", "item:" .. entry.id)
+		button:SetAttribute("target-slot1", hand.slot)
+		button:Show()
+	end
+	for i = #list + 1, #pickButtons do
+		pickButtons[i].entry = nil
+		pickButtons[i]:SetAttribute("type1", nil)
+		pickButtons[i]:Hide()
+	end
+	picker:SetSize(2 * PICK_PAD + #list * PICK_SIZE + (#list - 1) * PICK_GAP, PICK_SIZE + 2 * PICK_PAD)
+	-- Opens above the reminder (to the side when they're stacked), or below
+	-- when there's no room above.
+	picker:ClearAllPoints()
+	if ns.db.alertLayout == "vertical" then
+		picker:SetPoint("LEFT", tile, "RIGHT", 8, 0)
+	elseif (tile:GetTop() or 0) * tile:GetEffectiveScale() > (UIParent:GetTop() - 70) * UIParent:GetEffectiveScale() then
+		picker:SetPoint("TOP", tile, "BOTTOM", 0, -(ns.db.alertCaption and CAPTION or 0) - 6)
+	else
+		picker:SetPoint("BOTTOM", tile, "TOP", 0, 8)
+	end
+	picker:Show()
+end
+
+local function createPicker()
+	picker = CreateFrame("Frame", "PoisonSlotQuickPick", hud, "SecureFrameTemplate")
+	picker:SetFrameLevel(hud:GetFrameLevel() + 40)
+	picker:SetClampedToScreen(true)
+	picker:EnableMouse(true)
+	picker:Hide()
+	local shell = CreateFrame("Frame", nil, picker, "BackdropTemplate")
+	shell:SetAllPoints()
+	shell:SetFrameLevel(picker:GetFrameLevel())
+	shell:SetBackdrop({
+		bgFile = [[Interface\Tooltips\UI-Tooltip-Background]],
+		edgeFile = [[Interface\Tooltips\UI-Tooltip-Border]],
+		edgeSize = 12,
+		insets = { left = 3, right = 3, top = 3, bottom = 3 },
+	})
+	shell:SetBackdropColor(0.065, 0.06, 0.055, 0.96)
+	shell:SetBackdropBorderColor(BRONZE[1], BRONZE[2], BRONZE[3], 1)
+	picker:SetScript("OnShow", function(self)
+		self:RegisterEvent("GLOBAL_MOUSE_DOWN")
+		if ns.db.animations then
+			self:SetAlpha(0)
+			self.fadeIn = 0
+		else
+			self:SetAlpha(1)
+		end
+	end)
+	picker:SetScript("OnUpdate", function(self, elapsed)
+		if not self.fadeIn then return end
+		self.fadeIn = self.fadeIn + elapsed
+		local progress = math.min(1, self.fadeIn / 0.12)
+		self:SetAlpha(progress)
+		if progress == 1 then self.fadeIn = nil end
+	end)
+	picker:SetScript("OnHide", function(self)
+		self:UnregisterEvent("GLOBAL_MOUSE_DOWN")
+		self.index, self.hand, self.fadeIn = nil, nil, nil
+	end)
+	-- A click anywhere else closes it. The reminder that opened it handles
+	-- its own clicks (a second shift-click toggles it closed).
+	picker:SetScript("OnEvent", function(self)
+		if self:IsMouseOver() then return end
+		local owner = self.index and clickers[self.index]
+		if owner and owner:IsMouseOver() then return end
+		closePicker()
+	end)
+end
+
+---------------------------------------------------------------------------
 -- State
 ---------------------------------------------------------------------------
 
+-- "Remind me": everywhere, only in instances, or in instances and groups.
+local function outsideWhere()
+	local where = ns.db.alertWhere
+	if where == "everywhere" then return false end
+	local inInstance, kind = IsInInstance()
+	if inInstance and kind ~= "none" then return false end
+	return not (where == "groups" and IsInGroup())
+end
+
 local function quiet()
 	return UnitIsDeadOrGhost("player") or UnitOnTaxi("player")
-		or (ns.db.hideWhenResting and IsResting())
+		or (ns.db.hideWhenResting and IsResting()) or outsideWhere()
+end
+
+-- With "Only when you have the poison" on, a hand's reminder stays away
+-- while there's nothing in your bags for it: none of the poison it would
+-- reapply, or no usable poison at all before it has one.
+local function outOfPoison(hand)
+	if not ns.db.alertNeedsPoison then return false end
+	if not bagCache then
+		local _
+		_, bagCache = ns.ScanBags()
+	end
+	if ns.db.lastPoison[hand.key] then
+		return not ns.ResolveLastPoison(hand, bagCache)
+	elseif ns.db.favorites[hand.key] then
+		return not ns.ResolveFavorite(hand, bagCache)
+	end
+	for _, entry in pairs(bagCache) do
+		if ns.IsUsable(entry) then return false end
+	end
+	return true
+end
+
+local function silenced(index, hand)
+	return quiet() or snoozed[index] or ns.db.silenced[hand.key] or outOfPoison(hand)
 end
 
 -- Returns the tile state for a hand, or nil plus whether the hand is coated.
@@ -725,8 +932,9 @@ local function handStatus(index, hand, now)
 	local coated = state == "active" or state == "expiring"
 	if coated then
 		snoozed[index] = nil
+		ns.db.silenced[hand.key] = nil
 	end
-	if not ns.db.remindersEnabled or quiet() or snoozed[index] then
+	if not ns.db.remindersEnabled or silenced(index, hand) then
 		return nil, false
 	end
 	if state == "missing" then
@@ -742,7 +950,7 @@ end
 local function noteRunOut(tile, index, hand)
 	local state = ns.WeaponPoisonState(hand)
 	if tile.coated and state == "missing" and ns.db.remindersEnabled and ns.db[hand.alertKey]
-		and not demoMode() and not quiet() and not snoozed[index] and ns.PlayAlertSound then
+		and not demoMode() and not silenced(index, hand) and ns.PlayAlertSound then
 		ns.PlayAlertSound(ns.db.alertSound)
 	end
 	if state then tile.coated = state == "active" or state == "expiring" end
@@ -787,6 +995,9 @@ refresh = function()
 	end
 	if changed then
 		syncClickers()
+	end
+	if picker and picker.index and not tiles[picker.index].visible then
+		closePicker()
 	end
 end
 
@@ -1000,9 +1211,10 @@ local function onCast(event)
 	end
 end
 
-hud:SetScript("OnEvent", function(_, event)
+hud:SetScript("OnEvent", function(_, event, isInitialLogin)
 	if event == "PLAYER_REGEN_DISABLED" then
 		-- Fires just before combat lockdown, while protected changes still work.
+		closePicker()
 		if unlocked then ns.LockAlerts() elseif previewStart and not editing then ns.EndPreview() end
 		return
 	elseif event == "PLAYER_REGEN_ENABLED" then
@@ -1011,15 +1223,17 @@ hud:SetScript("OnEvent", function(_, event)
 		syncClickers()
 		return
 	elseif event == "BAG_UPDATE_DELAYED" or event == "ITEM_DATA_LOAD_RESULT" then
+		bagCache = nil
 		syncClickers()
+		if ns.db.alertNeedsPoison then refresh() end
 		return
 	elseif event:find("^UNIT_SPELLCAST_") then
 		onCast(event)
 		return
 	elseif event == "PLAYER_ENTERING_WORLD" then
-		for i, kind in pairs(snoozed) do
-			if kind == "zone" then snoozed[i] = nil end
-		end
+		wipe(snoozed)
+		-- A silence lasts through /reload, but not a fresh login.
+		if isInitialLogin then wipe(ns.db.silenced) end
 	end
 	refresh()
 end)
@@ -1029,6 +1243,7 @@ ns.OnLogin(function()
 		tiles[i] = createTile(hand)
 		clickers[i] = createClicker(hand, tiles[i], i)
 	end
+	createPicker()
 	started = true
 	-- If Edit Mode support fails on this client, fall back to the built-in mover.
 	if LEM and not pcall(setupEditMode) then
@@ -1039,6 +1254,7 @@ ns.OnLogin(function()
 		"PLAYER_ENTERING_WORLD", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_UPDATE_RESTING",
 		"PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "PLAYER_CONTROL_LOST", "PLAYER_CONTROL_GAINED",
 		"PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "BAG_UPDATE_DELAYED", "ITEM_DATA_LOAD_RESULT",
+		"GROUP_ROSTER_UPDATE", "ZONE_CHANGED_NEW_AREA",
 	}) do
 		hud:RegisterEvent(event)
 	end

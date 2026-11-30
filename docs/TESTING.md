@@ -10,8 +10,8 @@ PoisonSlot's logic is covered by a mocked-client test outside the game, but secu
 |---|---|
 | Vials | Each eligible weapon slot shows a gold-ringed vial on its top-right corner. The rest of the slot keeps its normal clicks and tooltip. |
 | Tray | Left-clicking a vial unfolds the poison tray below it. Clicking a poison applies it to that hand only. |
-| Stars | Starring a poison makes it that hand's favorite. Starring it again clears it. Main hand and off hand stay independent across `/reload`. |
-| Stand-in star | Star a rank, then remove it from your bags while keeping another rank of the same poison. The tray shows the other rank with a faded star, and its tooltip says it's standing in. Starring it makes it the real favorite. |
+| Favorites | Right-clicking a poison in the tray makes it that hand's favorite and shows a star on it, without applying it or closing the tray. Right-clicking it again clears it. Left-clicking anywhere on a poison, star corner included, only applies it. Main hand and off hand stay independent across `/reload`. |
+| Stand-in star | Favorite a rank, then remove it from your bags while keeping another rank of the same poison. The tray shows the other rank with a faded star, and its tooltip says it's standing in. Right-clicking it makes it the real favorite. |
 | Right-click | Right-clicking a vial applies that hand's favorite. With no favorite, nothing happens at all. |
 | Combat | Open the Character panel in combat. The vials stay on the slots, dimmed and gray-ringed, and the tooltip says poisons can't be changed in combat. Clicking them does nothing and raises no errors. An open tray closes when combat starts. |
 | Setting | Turning off **Poison buttons on weapon slots** hides both vials. Turning off **Right-click vial to apply favorite** makes right-click do nothing. |
@@ -34,7 +34,10 @@ PoisonSlot's logic is covered by a mocked-client test outside the game, but secu
 | Glow | A Missing tile shows the action bar proc glow, looping at the tile's size from the first frame with no oversized burst. Pixel, Soft pulse and None all switch live. |
 | Countdown | In the last 5 seconds the number turns red, gets bigger and the icon pulses. Under 3 seconds it shows tenths. |
 | Snooze | Right-clicking a tile hides it. It stays hidden until a loading screen, or until that weapon is poisoned and runs out again. Tiles with nothing to apply still snooze. |
-| Silence | Shift-right-clicking a tile hides it through loading screens. It comes back only after that weapon is poisoned and runs out again, or after a `/reload` or logout. The other hand's tile is unaffected. |
+| Silence | Shift-right-clicking a tile hides it through loading screens and `/reload`. It comes back only after that weapon is poisoned and runs out again, or after logging out and back in. The other hand's tile is unaffected. |
+| Quick pick | Shift-clicking a tile opens a small tray above it (beside it in vertical layout, below it near the top of the screen) without applying anything. It lists that hand's other poisons, one rank each, never the one the tile would apply. Poisons you've put on that hand most often come first. Clicking one applies it to that hand only and closes the tray. Clicking elsewhere, Shift-clicking the tile again, or entering combat closes it. In combat, Shift-click does nothing. With no other poisons, the tooltip says so. |
+| Remind me | **Instances only** hides tiles in the open world, including in a group, and shows them in a dungeon. **Instances and groups** also shows them when you join a party in the world. Previews still show. |
+| Only when you have the poison | With it on, a hand whose reapply poison isn't in your bags shows no tile and plays no sound. Looting or buying that poison brings the tile back. |
 | Centering | A lone reminder sits in the middle of the screen. When the second one appears, the two slide apart to sit evenly around the middle, and slide back when one goes away. Vertical layout does the same up and down. |
 | Centering in combat | In combat, a tile that's already showing doesn't move. A new one appears right next to it. After combat they slide back to center, and clicking still hits the tile you see. |
 | Hide in combat | With it on, the tiles vanish the moment combat starts, with no errors, and come back after. |

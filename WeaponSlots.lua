@@ -95,7 +95,9 @@ end
 local function createRow()
 	local row = CreateFrame("Button", nil, menu, "SecureActionButtonTemplate")
 	row:SetSize(TILE_SIZE, TILE_SIZE)
-	row:RegisterForClicks("LeftButtonUp")
+	-- Left-click applies (a secure action). Right-click only toggles the
+	-- favorite, in PostClick: it has no secure action of its own.
+	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	installAction(row, "LeftButton", "1", function()
 		local _, byID = ns.ScanBags()
 		return openHand, byID[row.entry.id]
@@ -123,9 +125,8 @@ local function createRow()
 	hoverGlow:SetAlpha(0.46)
 	hoverGlow:Hide()
 	row:SetScript("OnHide", function() hoverGlow:Hide() end)
-	row:SetScript("OnEnter", function()
-		hoverGlow:Show()
-		if not ns.db.tooltips then return end
+	local function rowTooltip()
+		if not ns.db.tooltips or not openHand or not row.entry then return end
 		GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
 		GameTooltip:SetText(row.entry.name or "Loading item…")
 		if ns.IsUsable(row.entry) then
@@ -134,49 +135,30 @@ local function createRow()
 		else
 			GameTooltip:AddLine("Currently unavailable", 1, 0.75, 0.3)
 		end
-		GameTooltip:Show()
-	end)
-	row:SetScript("OnLeave", function()
-		hoverGlow:Hide()
-		GameTooltip:Hide()
-	end)
-
-	row.star = CreateFrame("Button", nil, row)
-	row.star:SetPoint("TOPRIGHT")
-	row.star:SetSize(18, 18)
-	row.star:SetFrameLevel(row:GetFrameLevel() + 1)
-	row.star.icon = row.star:CreateTexture(nil, "ARTWORK")
-	row.star.icon:SetPoint("TOPLEFT", 1, -1)
-	row.star.icon:SetPoint("BOTTOMRIGHT", -1, 1)
-	row.star.highlight = row.star:CreateTexture(nil, "HIGHLIGHT")
-	row.star.highlight:SetAllPoints(row.star.icon)
-	row.star.highlight:SetBlendMode("ADD")
-	local function starTooltip()
-		if not ns.db.tooltips or not openHand or not row.entry then return end
-		GameTooltip:SetOwner(row.star, "ANCHOR_RIGHT")
 		if row.starState == "favorite" then
-			GameTooltip:SetText("Remove favorite")
+			GameTooltip:AddLine(("Your %s favorite. Right-click to remove it."):format(openHand.label:lower()),
+				1, 0.82, 0, true)
 		else
-			GameTooltip:SetText("Favorite for " .. openHand.label)
 			if row.starState == "standin" then
 				local name = C_Item.GetItemNameByID(ns.db.favorites[openHand.key]) or "your favorite"
 				GameTooltip:AddLine(("Used in place of %s, which isn't available right now."):format(name),
 					1, 0.82, 0, true)
 			end
-			GameTooltip:AddLine("Applied by right-clicking the vial or clicking a reminder.", 1, 1, 1, true)
+			GameTooltip:AddLine(("Right-click to make it your %s favorite."):format(openHand.label:lower()),
+				0.7, 0.7, 0.7, true)
 		end
 		GameTooltip:Show()
 	end
-	row.star:SetScript("OnEnter", function()
+	row:SetScript("OnEnter", function()
 		hoverGlow:Show()
-		starTooltip()
+		rowTooltip()
 	end)
-	row.star:SetScript("OnLeave", function()
+	row:SetScript("OnLeave", function()
 		hoverGlow:Hide()
 		GameTooltip:Hide()
 	end)
-	row.star:SetScript("OnClick", function()
-		if not openHand or InCombatLockdown() then
+	row:HookScript("PostClick", function(_, mouseButton)
+		if mouseButton ~= "RightButton" or not openHand or not row.entry or InCombatLockdown() then
 			return
 		end
 		if ns.db.favorites[openHand.key] == row.entry.id then
@@ -186,9 +168,13 @@ local function createRow()
 		end
 		refreshMenu()
 		favoritesChanged()
-		-- Keep the tooltip in step with the new state while still hovering.
-		if row.star:IsMouseOver() then starTooltip() end
+		if row:IsMouseOver() then rowTooltip() end
 	end)
+
+	-- Marks the favorite. Display only, so it can't be hit by accident.
+	row.star = row:CreateTexture(nil, "OVERLAY", nil, 2)
+	row.star:SetPoint("TOPRIGHT", -1, -1)
+	row.star:SetSize(16, 16)
 	return row
 end
 
@@ -223,11 +209,9 @@ refreshMenu = function()
 			state = "standin"
 		end
 		row.starState = state
-		local atlas = state == "off" and "auctionhouse-icon-favorite-off" or "auctionhouse-icon-favorite"
-		row.star.icon:SetAtlas(atlas)
-		row.star.icon:SetAlpha(state == "standin" and 0.5 or 1)
-		row.star.highlight:SetAtlas(atlas)
-		row.star.highlight:SetAlpha(state == "off" and 0.4 or 0.2)
+		row.star:SetAtlas("auctionhouse-icon-favorite")
+		row.star:SetAlpha(state == "standin" and 0.5 or 1)
+		row.star:SetShown(state ~= "off")
 		row:SetShown(menu:IsShown() and not menu.openTime)
 	end
 	for id, row in pairs(rows) do
