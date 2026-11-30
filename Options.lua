@@ -13,6 +13,12 @@ local GLOWS = {
 	{ value = "soft", text = "Soft pulse", tooltip = "A slow, gentle pulse on the reminder's own glow." },
 	{ value = "none", text = "None", tooltip = "No extra glow." },
 }
+local WHERE = {
+	{ value = "everywhere", text = "Everywhere" },
+	{ value = "groups", text = "Instances and groups",
+		tooltip = "Dungeons, raids, battlegrounds and arenas, plus anywhere you're in a party or raid." },
+	{ value = "instances", text = "Instances only", tooltip = "Dungeons, raids, battlegrounds and arenas." },
+}
 local LAYOUTS = {
 	{ value = "horizontal", text = "Horizontal" },
 	{ value = "vertical", text = "Vertical" },
@@ -152,7 +158,14 @@ ns.OnLoad(function()
 	child("alertClick", "Click to reapply",
 		"Left-click a reminder to reapply the last poison you put on that weapon, without opening the "
 			.. "Character panel. Until you've poisoned it once, it uses the hand's starred favorite.")
+	dropdown("alertWhere", "Remind me", "everywhere", WHERE,
+		"Where reminders show up. Out in the world while leveling, you may not want them.", refreshAlerts,
+		enabled, "remindersEnabled")
 	child("hideWhenResting", "Quiet in towns and inns", "Hide reminders while you are in a rested area.")
+	child("alertNeedsPoison", "Only when you have the poison",
+		"Hide a hand's reminder while you have none of the poison clicking it would apply. "
+			.. "Before that hand has a poison to reapply, it hides only when you have no poisons at all.",
+		nil, false)
 	child("alertHideInCombat", "Hide in combat",
 		"Hide reminders while you are in combat. They come back as soon as combat ends.", applyAlertLayout, false)
 	dropdown("alertSound", "Sound when a poison runs out", "none", soundChoices,

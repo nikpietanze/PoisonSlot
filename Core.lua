@@ -12,6 +12,8 @@ local DB_VERSION = 4
 local DEFAULTS = {
 	favorites = {}, -- Exact poison item ID keyed by "mh" or "oh".
 	lastPoison = {}, -- Last poison item ID applied to each hand, for the reminders.
+	poisonUses = { mh = {}, oh = {} }, -- Times each poison item was applied, per hand.
+	silenced = {}, -- Hands whose reminder is silenced until poisoned again (survives /reload).
 	-- Reminders
 	remindersEnabled = true,
 	alertMainHand = true,
@@ -19,6 +21,8 @@ local DEFAULTS = {
 	alertCountdown = true, -- Count down the final seconds before showing Missing.
 	alertClick = true, -- Clicking a reminder reapplies that hand's last poison.
 	alertHideInCombat = false,
+	alertWhere = "everywhere", -- "everywhere" | "groups" (instances or a group) | "instances"
+	alertNeedsPoison = false, -- Hide a hand's reminder when you have none of its poison.
 	hideWhenResting = true,
 	-- Reminder appearance
 	iconSize = 40, -- Pixels; the reminders scale from a 40px design.

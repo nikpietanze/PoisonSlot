@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.3
+
+- Right-click a poison in the tray to make it that hand's favorite. The star is now just a marker, so applying a poison can't favorite it by accident.
+- Shift-click a reminder for a quick-pick tray of that hand's other poisons, the ones you use most on it first.
+- Shift-right-click silence now lasts through `/reload`. It still ends when that weapon is poisoned again or you log out.
+- New **Remind me** option: everywhere, instances and groups, or instances only.
+- New **Only when you have the poison** option hides a hand's reminder while you have none of the poison it would apply.
+- Cooldown text addons like ClassicCooldownCount no longer add a number to a reminder while it applies a poison.
+
 ## 1.0.2
 
 - Clicking a reminder now reapplies the last poison you put on that weapon, however you applied it (bags, action bar or PoisonSlot). Until a weapon has been poisoned once, it still uses that hand's favorite. Right-clicking a vial still applies the favorite.

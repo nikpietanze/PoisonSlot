@@ -155,6 +155,53 @@ function ns.ResolveLastPoison(hand, byID)
 	return resolvePoison(last, byID), last
 end
 
+-- Poisons for a reminder's quick-pick tray: the ones you put on this hand
+-- most often first, then the rest of what's in your bags. One rank per poison,
+-- and never the poison the reminder itself applies.
+function ns.QuickPoisons(hand, exclude, byID, limit)
+	if not byID then
+		local _
+		_, byID = ns.ScanBags()
+	end
+	local uses = ns.db.poisonUses[hand.key]
+	local function familyUses(family)
+		local total = 0
+		for id, count in pairs(uses) do
+			local info = poisonsByID[id]
+			if info and info.family == family then total = total + count end
+		end
+		return total
+	end
+	local best = {} -- family -> best usable entry
+	for id, entry in pairs(byID) do
+		local info = poisonsByID[id]
+		if info and ns.IsUsable(entry) then
+			local current = best[info.family]
+			if not current or info.rank > poisonsByID[current.id].rank then
+				best[info.family] = entry
+			end
+		end
+	end
+	local skip = exclude and poisonsByID[exclude.id] and poisonsByID[exclude.id].family
+	local list = {}
+	for family, entry in pairs(best) do
+		if family ~= skip then
+			entry.uses = familyUses(family)
+			list[#list + 1] = entry
+		end
+	end
+	ns.SortPoisons(list, hand)
+	-- SortPoisons keeps its own order for ties; usage outranks it.
+	local order = {}
+	for i, entry in ipairs(list) do order[entry] = i end
+	table.sort(list, function(a, b)
+		if a.uses ~= b.uses then return a.uses > b.uses end
+		return order[a] < order[b]
+	end)
+	for i = #list, (limit or #list) + 1, -1 do list[i] = nil end
+	return list
+end
+
 -- Returns "active" | "expiring" | "missing" and the seconds left, or nil when
 -- the hand has no poisonable weapon or the client hides the data.
 function ns.WeaponPoisonState(hand)
@@ -236,7 +283,10 @@ local function settle()
 		end
 	end
 	if best then
-		ns.db.lastPoison[ns.hands[best].key] = pending.item
+		local key = ns.hands[best].key
+		ns.db.lastPoison[key] = pending.item
+		local uses = ns.db.poisonUses[key]
+		uses[pending.item] = (uses[pending.item] or 0) + 1
 		pending = nil
 		snapshot()
 		if ns.RefreshAlerts then ns.RefreshAlerts() end
